@@ -1,0 +1,94 @@
+name: postdeploy-staging
+
+# Post-deploy verification against the DEPLOYED staging environment
+# (docs/verification.md). Run after a staging promotion is Ready, before any
+# production promotion; link the green run in the production PR.
+#   gh workflow run postdeploy-staging.yml -f mode=postdeploy
+#   gh workflow run postdeploy-staging.yml -f mode=persistence-capture   (before an infra change)
+#   gh workflow run postdeploy-staging.yml -f mode=persistence-verify    (after it)
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: postdeploy | persistence-capture | persistence-verify
+        required: true
+        default: postdeploy
+        type: choice
+        options: [postdeploy, persistence-capture, persistence-verify]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: postdeploy-staging
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    # Environment "staging": the only subject the read role trusts
+    # (eks-prod workloads/identity/github_verify). Add required reviewers there
+    # if wanted.
+    environment: staging
+    permissions:
+      contents: read
+      id-token: write
+      actions: read
+    timeout-minutes: 30
+    env:
+      AWS_REGION: us-east-1
+      PD_ENV: staging
+      PD_ISSUER: https://auth.staging.devmoto.us/realms/devmoto
+      PD_APP_URL: https://app.staging.devmoto.us
+      PD_FIXTURE_SECRET_ID: keycloak/staging/verify-fixture
+      PD_VERIFY_CREDENTIALS_SECRET_ID: keycloak/staging/clients/devmoto-verify
+      PD_ARTIFACTS_DIR: ${{ github.workspace }}/artifacts
+      PD_PERSISTENCE_SNAPSHOT: ${{ github.workspace }}/persistence/persistence-snapshot.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - name: Cache Chromium (go-rod)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rod
+          key: rod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+      - name: AWS credentials (GitHub OIDC, read-only staging fixture)
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: arn:aws:iam::868150784168:role/github-shop-keycloak-verify-staging
+          role-session-name: shop-keycloak-postdeploy-${{ github.run_id }}
+          aws-region: us-east-1
+      - name: Restore persistence snapshot
+        if: inputs.mode == 'persistence-verify'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The newest successful run that uploaded a snapshot (capture mode).
+          for id in $(gh run list --workflow postdeploy-staging.yml --status success --limit 20 --json databaseId --jq '.[].databaseId'); do
+            gh run download "$id" -n persistence-snapshot -D persistence 2>/dev/null && { echo "snapshot from run $id"; exit 0; }
+          done
+          echo "::error::no persistence-snapshot artifact: run mode=persistence-capture first"; exit 1
+      - name: Verify
+        run: |
+          case "${{ inputs.mode }}" in
+            postdeploy)          make verify-postdeploy ;;
+            persistence-capture) mkdir -p persistence && make verify-postdeploy-persistence PHASE=capture ;;
+            persistence-verify)  make verify-postdeploy-persistence PHASE=verify ;;
+          esac
+      - name: Upload persistence snapshot (no credentials; credential id hashed)
+        if: inputs.mode == 'persistence-capture' && success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: persistence-snapshot
+          path: persistence/persistence-snapshot.json
+          retention-days: 7
+      - name: Upload redacted report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: postdeploy-report
+          path: artifacts/postdeploy-report.json
+          if-no-files-found: ignore
+          retention-days: 30

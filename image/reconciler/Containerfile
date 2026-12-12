@@ -1,0 +1,30 @@
+# syntax=docker/dockerfile:1.7
+# Realm configuration reconciler (build context: repository root):
+#   docker build -f image/reconciler/Containerfile -t keycloak-reconciler:local .
+#
+# keycloak-config-cli (pinned by tag AND digest; its tag names the Keycloak
+# version it is built and tested against) + kc-launch + config/realms at the
+# commit being built. The image digest therefore pins the exact desired
+# configuration revision: promoting a config change = promoting this
+# image's digest in eks-prod-gitops.
+
+ARG CONFIG_CLI_IMAGE=adorsys/keycloak-config-cli:6.6.0-26.8.1@sha256:1fafe0823820981c5d33d0e7682a27a817f4a178ab6933387a5c2fca366f92f2
+ARG GO_IMAGE=golang:1.26.10-bookworm@sha256:5de7c99eb78ca5e515a4c340235d0955ec5964a5071c492c15503d7c267da473
+
+FROM ${GO_IMAGE} AS launch
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd/kc-launch cmd/kc-launch
+COPY internal/launch internal/launch
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/kc-launch ./cmd/kc-launch
+
+FROM ${CONFIG_CLI_IMAGE}
+ARG REVISION=dev
+LABEL org.opencontainers.image.revision=${REVISION}
+COPY --from=launch --chmod=0555 /out/kc-launch /usr/local/bin/kc-launch
+COPY config/realms /config/realms
+ENV CONFIG_REVISION=${REVISION}
+USER 65534
+# Same java invocation as upstream's entrypoint, behind kc-launch.
+ENTRYPOINT ["/usr/local/bin/kc-launch", "--", "sh", "-c", "exec java -Dpolyglot.engine.userResourceCache=/tmp/graalvm ${JAVA_OPTS:-} -jar /app/keycloak-config-cli.jar \"$@\"", "--"]

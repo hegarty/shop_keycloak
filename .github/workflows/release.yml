@@ -1,0 +1,59 @@
+name: release
+
+# Publishes both images on every push to main, after CI. Pushing does not
+# deploy: promotion is a human PR to eks-prod-gitops (shop_docs ADR-0013),
+# staging first, production only after `make verify-postdeploy` passes.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: us-east-1
+      ECR_REGISTRY: 868150784168.dkr.ecr.us-east-1.amazonaws.com
+      PUSH_ROLE_ARN: arn:aws:iam::868150784168:role/github-shop-keycloak-ecr-push
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: AWS credentials (GitHub OIDC)
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ env.PUSH_ROLE_ARN }}
+          role-session-name: shop-keycloak-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Build, check arm64, push
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          tag="v$(git log -1 --format=%cd --date=format:%Y%m%d)-${SHA::12}"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$ECR_REGISTRY"
+          docker build -f image/keycloak/Containerfile -t "$ECR_REGISTRY/identity/keycloak:$tag" .
+          docker build --build-arg REVISION="${SHA::12}" -f image/reconciler/Containerfile -t "$ECR_REGISTRY/identity/keycloak-reconciler:$tag" .
+          {
+            echo "### Release $tag"
+            echo '```yaml'
+            for repo in keycloak keycloak-reconciler; do
+              ref="$ECR_REGISTRY/identity/$repo:$tag"
+              arch=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$ref")
+              test "$arch" = "linux/arm64" || { echo "::error::$repo is $arch, expected linux/arm64"; exit 1; }
+              if ! aws ecr describe-images --repository-name "identity/$repo" --image-ids imageTag="$tag" >/dev/null 2>&1; then
+                docker push "$ref" >/dev/null
+              fi
+              digest=$(aws ecr describe-images --repository-name "identity/$repo" --image-ids imageTag="$tag" --query 'imageDetails[0].imageDigest' --output text)
+              printf -- "- name: %s\n  newName: %s/identity/%s\n  newTag: %s\n  digest: %s\n" "$repo" "$ECR_REGISTRY" "$repo" "$tag" "$digest"
+            done
+            echo '```'
+            echo "Promote to **staging** first (eks-prod-gitops apps/keycloak/staging)."
+          } >> "$GITHUB_STEP_SUMMARY"

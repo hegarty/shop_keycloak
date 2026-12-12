@@ -1,0 +1,44 @@
+# syntax=docker/dockerfile:1.7
+# Optimized production Keycloak image (build context: repository root):
+#   docker build -f image/keycloak/Containerfile -t keycloak:local .
+#
+# Upstream, unmodified Keycloak, pinned by tag AND digest, plus two things:
+#   - kc-launch (cmd/kc-launch): reads Secrets Manager via the pod's (or a
+#     future ECS task's) IAM role and exec()s kc.sh, so no secret value is in
+#     Git, Kubernetes objects or Terraform state.
+#   - the Amazon RDS CA bundle, checksum-pinned, for db-tls-mode=verify-server.
+#     When AWS republishes the bundle the build fails on the checksum; update
+#     RDS_CA_SHA256 deliberately after checking the new file.
+# Bump Keycloak only together with keycloak-config-cli (image/reconciler),
+# and run make verify-postdeploy on staging before promoting.
+
+ARG KEYCLOAK_IMAGE=quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43
+ARG GO_IMAGE=golang:1.26.10-bookworm@sha256:5de7c99eb78ca5e515a4c340235d0955ec5964a5071c492c15503d7c267da473
+
+FROM ${GO_IMAGE} AS launch
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd/kc-launch cmd/kc-launch
+COPY internal/launch internal/launch
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/kc-launch ./cmd/kc-launch
+
+FROM ${KEYCLOAK_IMAGE} AS build
+# Build-time options (kc.sh build): PostgreSQL, health + metrics on the
+# management port (9000), impersonation off (nothing here uses it).
+ENV KC_DB=postgres \
+    KC_HEALTH_ENABLED=true \
+    KC_METRICS_ENABLED=true \
+    KC_FEATURES_DISABLED=impersonation
+RUN /opt/keycloak/bin/kc.sh build
+
+FROM ${KEYCLOAK_IMAGE}
+COPY --from=build /opt/keycloak/ /opt/keycloak/
+ADD --chown=1000:0 --chmod=0444 \
+    --checksum=sha256:90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b \
+    https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /opt/keycloak/conf/rds/global-bundle.pem
+COPY --from=launch --chmod=0555 /out/kc-launch /opt/keycloak/bin/kc-launch
+USER 1000
+EXPOSE 8080 9000 7800
+ENTRYPOINT ["/opt/keycloak/bin/kc-launch", "--", "/opt/keycloak/bin/kc.sh"]
+CMD ["start", "--optimized"]

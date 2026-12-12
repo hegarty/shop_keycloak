@@ -1,0 +1,152 @@
+# master realm - PRODUCTION Keycloak administration.
+#
+# Imported after 10-devmoto.yaml. Administrators are separate identities
+# that exist only in this realm (never DevMoto app users). The admin console
+# and admin API are reachable only through the private path
+# (kubectl port-forward, http://localhost:8080 - KC_HOSTNAME_ADMIN); the
+# public load balancer never routes /admin or /realms/master.
+#
+# Privileged sign-in = password + a hardware security key (WebAuthn,
+# cross-platform, attested, allow-listed AAGUIDs, PIN required). Admin users
+# are created by hand (docs/operations.md, "Administrators"), never here.
+realm: master
+displayName: Keycloak administration (prod)
+sslRequired: external
+registrationAllowed: false
+resetPasswordAllowed: false
+rememberMe: false
+loginWithEmailAllowed: false
+editUsernameAllowed: false
+
+bruteForceProtected: true
+permanentLockout: false
+failureFactor: 5
+waitIncrementSeconds: 120
+maxFailureWaitSeconds: 1800
+
+ssoSessionIdleTimeout: 1800
+ssoSessionMaxLifespan: 28800
+accessTokenLifespan: 120
+
+eventsEnabled: true
+eventsExpiration: 7776000
+adminEventsEnabled: true
+adminEventsDetailsEnabled: false
+
+# Second factor for administrators: hardware security keys only.
+# RP ID "localhost": the admin console is served at http://localhost:8080
+# through kubectl port-forward. If the private admin path ever changes host,
+# administrators re-register their keys.
+webAuthnPolicyRpEntityName: DevMoto Keycloak admin (prod)
+webAuthnPolicyRpId: localhost
+webAuthnPolicySignatureAlgorithms: [ES256, RS256]
+webAuthnPolicyAttestationConveyancePreference: direct
+webAuthnPolicyAuthenticatorAttachment: cross-platform
+webAuthnPolicyRequireResidentKey: "No"
+webAuthnPolicyUserVerificationRequirement: required
+webAuthnPolicyCreateTimeout: 0
+webAuthnPolicyAvoidSameAuthenticatorRegister: true
+# YubiKey 5 / Security Key series AAGUIDs. Re-check against the FIDO
+# Metadata Service before enrolling a new model: an unlisted key fails closed
+# (registration refused), it never weakens the policy.
+webAuthnPolicyAcceptableAaguids:
+  - cb69481e-8ff7-4039-93ec-0a2729a154a8 # YubiKey 5 Series
+  - ee882879-721c-4913-9775-3dfcce97072a # YubiKey 5 Series (NFC)
+  - fa2b99dc-9e39-4257-8f92-4a30d23c4118 # YubiKey 5 Series with NFC
+  - 2fc0579f-8113-47ea-b116-bb5a8db9202a # YubiKey 5 Series with NFC (5.2/5.4)
+  - c5ef55ff-ad9a-4b9f-b580-adebafe026d0 # YubiKey 5Ci
+  - a4e9fc6d-4cbe-4758-b8ba-37598bb5bbaa # Security Key NFC by Yubico
+  - 0bb43545-fd2c-4185-87dd-feb0b2916ace # Security Key NFC by Yubico (5.4)
+
+browserFlow: admin browser with security key
+
+authenticationFlows:
+  - alias: admin browser with security key
+    description: Administrator sign-in - password plus a hardware security key.
+    providerId: basic-flow
+    topLevel: true
+    builtIn: false
+    authenticationExecutions:
+      - authenticator: auth-cookie
+        requirement: ALTERNATIVE
+        priority: 10
+        userSetupAllowed: false
+        authenticatorFlow: false
+      - flowAlias: admin security key forms
+        requirement: ALTERNATIVE
+        priority: 20
+        userSetupAllowed: false
+        authenticatorFlow: true
+  - alias: admin security key forms
+    description: Username/password, then a hardware security key (registered on first sign-in).
+    providerId: basic-flow
+    topLevel: false
+    builtIn: false
+    authenticationExecutions:
+      - authenticator: auth-username-password-form
+        requirement: REQUIRED
+        priority: 10
+        userSetupAllowed: false
+        authenticatorFlow: false
+      - authenticator: webauthn-authenticator
+        requirement: REQUIRED
+        priority: 20
+        userSetupAllowed: false
+        authenticatorFlow: false
+
+requiredActions:
+  - alias: webauthn-register
+    name: Webauthn Register
+    providerId: webauthn-register
+    enabled: true
+    defaultAction: false
+    priority: 10
+
+clients:
+  # Password grants would bypass the security-key flow, so admin-cli (kcadm)
+  # loses them once this file is applied. The very first reconcile run uses
+  # the temporary bootstrap admin through admin-cli; it obtains its token
+  # before this file is imported, then later runs use the client below.
+  - clientId: admin-cli
+    directAccessGrantsEnabled: false
+  # Identity of the reconciler Job (client credentials; secret from Secrets
+  # Manager keycloak/prod/reconciler, readable only by the reconciler's Pod
+  # Identity role). Realm admin, because it reconciles both realms.
+  - clientId: shop-keycloak-reconciler
+    name: shop_keycloak reconciler
+    description: keycloak-config-cli Job (eks-prod-gitops apps/keycloak). Client credentials only.
+    enabled: true
+    protocol: openid-connect
+    publicClient: false
+    clientAuthenticatorType: client-secret
+    secret: $(env:RECONCILER_CLIENT_SECRET)
+    standardFlowEnabled: false
+    implicitFlowEnabled: false
+    directAccessGrantsEnabled: false
+    serviceAccountsEnabled: true
+    fullScopeAllowed: true
+    redirectUris: []
+    webOrigins: []
+    attributes:
+      access.token.lifespan: "300"
+    # "basic" carries the sub claim and "kc-admin-api" the admin-API audience
+    # (required since Keycloak 26.8: "Expected audience not available in the
+    # token"). Without either the admin API answers 401. Both found by
+    # scripts/local-smoke.sh against the real server.
+    defaultClientScopes: [basic, roles, kc-admin-api]
+    optionalClientScopes: []
+
+users:
+  - username: service-account-shop-keycloak-reconciler
+    enabled: true
+    serviceAccountClientId: shop-keycloak-reconciler
+    realmRoles: [admin]
+
+groups:
+  # Full Keycloak administration.
+  - name: platform-admins
+    realmRoles: [admin]
+  # May invite and manage DevMoto users (and their passkeys), nothing else.
+  - name: devmoto-user-admins
+    clientRoles:
+      devmoto-realm: [view-users, manage-users, query-users, query-groups, view-realm]

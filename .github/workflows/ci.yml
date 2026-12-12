@@ -1,0 +1,59 @@
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  # Required check: what `make verify` runs, spelled out (github_policy-as-code
+  # recognises Go CI by a literal `go test`/`go build`).
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+      - name: Format, vet
+        run: make fmt-check vet
+      - name: Build (incl. the post-deploy suite, which is build-tagged)
+        run: |
+          go build ./...
+          go vet -tags postdeploy ./tests/postdeploy/
+      - name: Test (launcher, redaction, realm invariants)
+        run: go test ./... -race -count=1
+
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: golang/govulncheck-action@v1
+        with:
+          go-version-file: go.mod
+
+  # Both images on arm64 (eks-prod is Graviton-only), then a real two-node
+  # Keycloak + reconciler run against them (scripts/local-smoke.sh).
+  images:
+    name: images
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build images
+        run: make images
+      - name: Smoke test against real Keycloak (two nodes, three reconcile runs)
+        run: scripts/local-smoke.sh
+      - name: Scan Keycloak image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
+        with:
+          image-ref: shop-keycloak:local
+          severity: CRITICAL
+          exit-code: "1"
