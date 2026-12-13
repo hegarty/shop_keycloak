@@ -10,6 +10,15 @@
 # cross-platform, attested, allow-listed AAGUIDs, PIN required). Admin users
 # are created by hand (docs/operations.md, "Administrators"), never here.
 realm: master
+# The admin console runs at KC_HOSTNAME_ADMIN (http://localhost:8080) but, by
+# default, signs in against the realm's frontend URL, i.e. the public
+# KC_HOSTNAME. The public ALB 404s /realms/master, so the console's
+# third-party-cookie check iframe never loads ("Timeout when waiting for 3rd
+# party check iframe message"). Pin the whole master realm to the private
+# path instead: its issuer, login pages and console sign-in are then
+# localhost-only, and nothing about master is ever served publicly.
+attributes:
+  frontendUrl: http://localhost:8080
 displayName: Keycloak administration (prod)
 sslRequired: external
 registrationAllowed: false

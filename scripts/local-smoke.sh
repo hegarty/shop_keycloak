@@ -64,14 +64,25 @@ reconcile() { # mode label
     auth=(-e KEYCLOAK_GRANTTYPE=client_credentials -e KEYCLOAK_CLIENTID=shop-keycloak-reconciler -e KEYCLOAK_CLIENTSECRET="$RECON_SECRET")
   fi
   echo "== reconcile ($2)"
-  docker run --rm --network "$NET" "${auth[@]}" \
-    -e KEYCLOAK_URL=http://kc1:8080 -e KEYCLOAK_LOGINREALM=master \
-    -e KEYCLOAK_AVAILABILITYCHECK_ENABLED=true -e KEYCLOAK_AVAILABILITYCHECK_TIMEOUT=120s \
-    -e IMPORT_FILES_LOCATIONS='/config/realms/staging/*.yaml' -e IMPORT_VARSUBSTITUTION_ENABLED=true \
-    -e IMPORT_REMOTESTATE_ENABLED=true -e IMPORT_VALIDATE=true -e IMPORT_CACHE_ENABLED=false \
-    -e RECONCILER_CLIENT_SECRET="$RECON_SECRET" -e DEVMOTO_APP_CLIENT_SECRET=app-"$RECON_SECRET" \
-    -e DEVMOTO_VERIFY_CLIENT_SECRET=verify-"$RECON_SECRET" -e SMTP_USERNAME=smoke -e SMTP_PASSWORD=smoke \
-    "$RC_IMAGE" >"/tmp/kc-smoke-$$-$2.log" 2>&1 || { tail -40 "/tmp/kc-smoke-$$-$2.log"; return 1; }
+  # The first import sets the master realm's frontendUrl, which changes the
+  # issuer of the token that run is holding, so it fails partway through. Its
+  # retry (the Job's backoffLimit in the cluster) gets a token from the new
+  # issuer and completes. Only the first run gets that one retry; every later
+  # run must pass first time.
+  local attempt tries=1
+  [[ $2 == 1-bootstrap ]] && tries=2
+  for ((attempt = 1; attempt <= tries; attempt++)); do
+    docker run --rm --network "$NET" "${auth[@]}" \
+      -e KEYCLOAK_URL=http://kc1:8080 -e KEYCLOAK_LOGINREALM=master \
+      -e KEYCLOAK_AVAILABILITYCHECK_ENABLED=true -e KEYCLOAK_AVAILABILITYCHECK_TIMEOUT=120s \
+      -e IMPORT_FILES_LOCATIONS='/config/realms/staging/*.yaml' -e IMPORT_VARSUBSTITUTION_ENABLED=true \
+      -e IMPORT_REMOTESTATE_ENABLED=true -e IMPORT_VALIDATE=true -e IMPORT_CACHE_ENABLED=false \
+      -e RECONCILER_CLIENT_SECRET="$RECON_SECRET" -e DEVMOTO_APP_CLIENT_SECRET=app-"$RECON_SECRET" \
+      -e DEVMOTO_VERIFY_CLIENT_SECRET=verify-"$RECON_SECRET" -e SMTP_USERNAME=smoke -e SMTP_PASSWORD=smoke \
+      "$RC_IMAGE" >"/tmp/kc-smoke-$$-$2.log" 2>&1 && break
+    ((attempt < tries)) || { tail -40 "/tmp/kc-smoke-$$-$2.log"; return 1; }
+    echo "  attempt $attempt failed (expected once: master frontendUrl changed the token issuer); retrying"
+  done
   grep -E "keycloak-config-cli ran in|Importing file" "/tmp/kc-smoke-$$-$2.log" | sed 's/^/  /' | tail -3
 }
 
@@ -118,6 +129,10 @@ cli = get("master/clients?clientId=admin-cli")[0]
 expect("master admin-cli: password grants disabled", cli["directAccessGrantsEnabled"] is False)
 m = get("master")
 expect("master: security-key browser flow", m["browserFlow"] == "admin browser with security key")
+# The admin console signs in through master's frontend URL; it must be the
+# private path, since the public load balancer 404s /realms/master.
+iss = json.load(urllib.request.urlopen(f"http://localhost:{port}/realms/master/.well-known/openid-configuration"))["issuer"]
+expect("master: issuer is the private admin path", iss == "http://localhost:8080/realms/master")
 groups = sorted(g["name"] for g in get("devmoto/groups"))
 expect("devmoto groups", groups == ["devmoto-admins", "devmoto-operators", "devmoto-viewers"])
 sys.exit(0 if ok else 1)
