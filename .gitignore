@@ -12,6 +12,8 @@
 
 # Secrets — should never exist in this repo, but block them defensively
 *.pem
+# Public Yubico FIDO attestation certificates (no keys); see image/keycloak/webauthn-trust/README.md.
+!image/keycloak/webauthn-trust/yubico-fido.pem
 *.key
 *_rsa
 *_ed25519
