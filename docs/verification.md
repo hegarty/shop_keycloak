@@ -84,7 +84,9 @@ make fixture      # = go run ./cmd/fixture -issuer https://auth.staging.devmoto.
 `cmd/fixture` then does the following:
 
 1. Using the staging reconciler client via the port-forward, it creates or reuses
-   `pd-fixture`. Reusing keeps the subject stable across rotations.
+   `pd-fixture`. Reusing keeps the subject stable across rotations. The `devmoto` user
+   profile requires email, first and last name, so the fixture has the reserved,
+   undeliverable address `pd-fixture@devmoto.invalid` (marked verified).
 2. It adds the user to `devmoto-viewers`, deletes any old passkey, and sets a random
    one-time password.
 3. It temporarily enables the staging-only `devmoto-fixture-enroll` client (browser
