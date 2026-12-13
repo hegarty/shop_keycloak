@@ -79,7 +79,7 @@ persistence suite.
    the rehearsal. In production, record a test admin's subject.
 4. **Stop EKS writers:**
    - suspend Flux for `keycloak-prod`;
-   - `kubectl -n keycloak-<env> scale deploy/keycloak --replicas=0`;
+   - `kubectl -n <namespace> scale deploy/keycloak --replicas=0`;
    - wait for zero pods;
    - delete the TargetGroupBinding so `kc-prod` has no targets.
 5. **Start Fargate:** scale the service from 0 to 2. Wait for the ECS service to be
