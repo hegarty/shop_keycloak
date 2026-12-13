@@ -56,6 +56,16 @@ echo "== cluster membership (jdbc-ping)"
 sleep 10
 if docker logs kc1-$$ 2>&1 | grep -i 'cluster view' | grep -q '(2)'; then echo "  PASS two-member cluster view"; else echo "  FAIL no two-member cluster view"; docker logs kc1-$$ 2>&1 | grep -i 'view\|jgroups' | tail -3 | cut -c1-300; fi
 
+echo "== WebAuthn attestation truststore"
+# A security key's attestation chain is verified against these (master realm,
+# attestation "direct"); without them registration fails "invalid cert path".
+n=$(docker exec kc1-$$ sh -c 'grep -c "BEGIN CERTIFICATE" /opt/keycloak/conf/truststores/yubico-fido.pem; printf "%s" "$KC_TRUSTSTORE_PATHS"' 2>/dev/null | tr '\n' ' ')
+if [[ $n == "8 /opt/keycloak/conf/truststores" ]] && ! docker logs kc1-$$ 2>&1 | grep -iE 'truststore' | grep -qiE 'error|fail|warn'; then
+  echo "  PASS Yubico FIDO roots in KC_TRUSTSTORE_PATHS, loaded without errors"
+else
+  echo "  FAIL truststore: '$n'"; docker logs kc1-$$ 2>&1 | grep -i truststore | tail -3 | cut -c1-300; exit 1
+fi
+
 reconcile() { # mode label
   local auth=()
   if [[ $1 == bootstrap ]]; then
