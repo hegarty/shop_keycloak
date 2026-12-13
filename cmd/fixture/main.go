@@ -238,19 +238,33 @@ func enroll(ctx context.Context, o opts, password string) (*proto.WebAuthnCreden
 	if err != nil {
 		return nil, fmt.Errorf("passkey registration page (%s): %w", o.registerButton, err)
 	}
-	if err := reg.Click(proto.InputMouseButtonLeft, 1); err != nil {
-		return nil, err
+	// The login theme wires the button from a module script that can run after
+	// the element exists; a click before that does nothing. Wait for the page
+	// to settle, then click again if the ceremony has not finished.
+	_ = page.WaitLoad()
+	_ = page.WaitIdle(5 * time.Second)
+	var v url.Values
+wait:
+	for attempt := 1; ; attempt++ {
+		if err := reg.Click(proto.InputMouseButtonLeft, 1); err != nil && attempt == 1 {
+			return nil, err
+		}
+		select {
+		case v = <-got:
+			break wait
+		case <-time.After(15 * time.Second):
+			if attempt == 3 {
+				return nil, fmt.Errorf("enrollment did not complete after %d clicks (%s)", attempt, describePage(page))
+			}
+		case <-ctx.Done():
+			return nil, fmt.Errorf("timed out waiting for enrollment to complete (%s)", describePage(page))
+		}
 	}
-	select {
-	case v := <-got:
-		if v.Get("state") != state {
-			return nil, errors.New("state mismatch on the enrollment redirect")
-		}
-		if e := v.Get("error"); e != "" {
-			return nil, errors.New("enrollment returned error " + e)
-		}
-	case <-ctx.Done():
-		return nil, errors.New("timed out waiting for enrollment to complete")
+	if v.Get("state") != state {
+		return nil, errors.New("state mismatch on the enrollment redirect")
+	}
+	if e := v.Get("error"); e != "" {
+		return nil, errors.New("enrollment returned error " + e)
 	}
 	creds, err := proto.WebAuthnGetCredentials{AuthenticatorID: va.AuthenticatorID}.Call(page)
 	if err != nil {
@@ -263,6 +277,29 @@ func enroll(ctx context.Context, o opts, password string) (*proto.WebAuthnCreden
 		}
 	}
 	return nil, errors.New("no resident passkey for the issuer host was created")
+}
+
+// describePage reports where the browser stopped: the path (no query string,
+// which can carry codes) plus the page title, first heading and any alert or
+// field-error text. Never form values.
+func describePage(page *rod.Page) string {
+	p := page.Context(context.Background()).Timeout(5 * time.Second)
+	info, err := p.Info()
+	if err != nil {
+		return "page unavailable: " + err.Error()
+	}
+	where := info.URL
+	if u, err := url.Parse(info.URL); err == nil {
+		where = u.Scheme + "://" + u.Host + u.Path
+	}
+	res, err := p.Eval(`() => [document.title,
+		(document.querySelector("h1") || {}).innerText || "",
+		Array.from(document.querySelectorAll("[class*=alert], [id^=input-error], .kc-feedback-text")).map(e => e.innerText.trim()).filter(Boolean).join(" / ")
+	].join(" | ")`)
+	if err != nil {
+		return where
+	}
+	return where + " | " + res.Value.Str()
 }
 
 // ---- admin API ------------------------------------------------------------
@@ -339,20 +376,32 @@ func (a *admin) put(ctx context.Context, path string, body any) error {
 	return err
 }
 
+// fixtureEmail is a reserved, undeliverable address (RFC 2606 ".invalid"):
+// the devmoto user profile requires email, firstName and lastName, and a user
+// missing one is sent to "Update Account Information" before any kc_action,
+// so the passkey registration page never appears.
+const fixtureEmail = "pd-fixture@devmoto.invalid"
+
 func (a *admin) ensureUser(ctx context.Context, username string) (string, error) {
+	profile := map[string]any{
+		"username": username, "enabled": true, "firstName": "Post-deploy", "lastName": "Fixture",
+		"email": fixtureEmail, "emailVerified": true,
+	}
 	var users []struct{ ID, Username string }
 	if _, err := a.call(ctx, http.MethodGet, "/users?exact=true&username="+url.QueryEscape(username), nil, &users); err != nil {
 		return "", err
 	}
 	for _, u := range users {
 		if u.Username == username {
-			return u.ID, nil // reuse: the subject stays stable across rotations
+			// Reuse keeps the subject stable across rotations; refresh the
+			// required profile fields in case an older run created it without them.
+			if err := a.put(ctx, "/users/"+u.ID, profile); err != nil {
+				return "", fmt.Errorf("updating the fixture user's profile: %w", err)
+			}
+			return u.ID, nil
 		}
 	}
-	h, err := a.call(ctx, http.MethodPost, "/users", map[string]any{
-		"username": username, "enabled": true, "firstName": "Post-deploy", "lastName": "Fixture",
-		"attributes": map[string][]string{"purpose": {"shop_keycloak tests/postdeploy (staging only)"}},
-	}, nil)
+	h, err := a.call(ctx, http.MethodPost, "/users", profile, nil)
 	if err != nil {
 		return "", err
 	}
