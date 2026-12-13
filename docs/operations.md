@@ -195,11 +195,16 @@ when their audit attribution is no longer needed.
 **Private access only:**
 
 ```bash
-kubectl -n keycloak port-forward svc/keycloak-http 8080:8080
+kubectl -n keycloak-staging port-forward svc/keycloak-http 8080:8080   # or keycloak-prod
 open http://localhost:8080/admin/master/console/
 ```
 
-The public ALB never routes `/admin` or `/realms/master`.
+The local port must be 8080 (`KC_HOSTNAME_ADMIN`). The public ALB never routes `/admin`
+or `/realms/master`, so the `master` realm's `frontendUrl` is `http://localhost:8080`:
+its issuer, login pages and the console's sign-in all stay on the private path. When
+that setting is first applied to an environment, the `keycloak-config` Job's first pod
+fails partway (its token was issued under the old issuer) and the Job's retry completes;
+every later run passes first time.
 
 **Create a permanent admin** (as the bootstrap admin the first time, later as any admin):
 
@@ -226,7 +231,7 @@ The public ALB never routes `/admin` or `/realms/master`.
 
 **All admin keys lost** (break-glass):
 
-1. Scale Keycloak to 0: `kubectl -n keycloak scale deploy/keycloak --replicas=0`. Do this
+1. Scale Keycloak to 0: `kubectl -n keycloak-<env> scale deploy/keycloak --replicas=0`. Do this
    by suspending the Flux Kustomization first, or Flux will scale it back.
 2. Run a one-off pod with the same image, Pod Identity service account and environment,
    running `kc-launch -- kc.sh bootstrap-admin user --username:env … --password:env …`.
@@ -242,7 +247,7 @@ The public ALB never routes `/admin` or `/realms/master`.
 | Action | How | What survives |
 |---|---|---|
 | Deploy or upgrade | GitOps PR (§2) | everything |
-| Rolling restart | `kubectl -n keycloak rollout restart deploy/keycloak` | everything (database-backed; the second replica serves) |
+| Rolling restart | `kubectl -n keycloak-<env> rollout restart deploy/keycloak` | everything (database-backed; the second replica serves) |
 | **Remove runtime** | PR deleting `keycloak-<env>.yaml` from `clusters/eks-prod/kustomization.yaml` (Flux prunes namespace, pods, Job, TargetGroupBinding) | database, secrets, ALB/DNS/certificate (returns 503: no targets), passkeys, signing keys |
 | **Rebuild runtime** | Revert that PR | same; the reconciler re-applies the configuration; users and keys come from the database |
 | Whole cluster | `eks-lifecycle down` / `up` (identity units are `retain: true`) | same |
@@ -314,8 +319,8 @@ A failed upgrade is recovered by the procedure above, from that snapshot (restor
 
 | Secret | Rotate | Then |
 |---|---|---|
-| Database password | `db-bootstrap.sh <env> --rotate` | `kubectl -n keycloak rollout restart deploy/keycloak` (or the staging app) |
-| `devmoto-app` client secret | `populate-secrets.sh client keycloak/<env>/clients/devmoto-app --rotate` | Re-run the reconciler (`kubectl -n keycloak delete job keycloak-config`; Flux re-creates it), then restart the app. Sign-ins fail between those two steps. |
+| Database password | `db-bootstrap.sh <env> --rotate` | `kubectl -n keycloak-<env> rollout restart deploy/keycloak` (or the staging app) |
+| `devmoto-app` client secret | `populate-secrets.sh client keycloak/<env>/clients/devmoto-app --rotate` | Re-run the reconciler (`kubectl -n keycloak-<env> delete job keycloak-config`; Flux re-creates it), then restart the app. Sign-ins fail between those two steps. |
 | Reconciler client secret | `populate-secrets.sh client keycloak/<env>/reconciler shop-keycloak-reconciler --rotate` | Update it in Keycloak first, as an admin (*Clients* → shop-keycloak-reconciler → *Credentials*, paste the value via `aws secretsmanager get-secret-value` piped into the clipboard, never the terminal). Otherwise the next run can't log in. |
 | SMTP | `ses-smtp-credentials.sh <env> --rotate` | Re-run the reconciler |
 | App session key | `populate-secrets.sh session-key … --rotate` | Restart the app. In-progress sign-ins fail once. |
@@ -325,14 +330,14 @@ A failed upgrade is recovered by the procedure above, from that snapshot (restor
 
 ## 8. Troubleshooting
 
-- **Pods not ready.** Check `kubectl -n keycloak logs deploy/keycloak`. The first
+- **Pods not ready.** Check `kubectl -n keycloak-<env> logs deploy/keycloak`. The first
   `kc-launch:` line lists the resolved variable *names*. A missing or empty secret fails
   before Java starts, naming the variable and secret ID.
 - **Database TLS errors.** The RDS CA bundle pin in `image/keycloak/Containerfile` is out
   of date. Rebuild after checking the new bundle.
 - **Reconciler 401.** The client lacks the `basic` or `kc-admin-api` scope (realmcheck
   guards this), or the reconciler secret differs from the client's secret in Keycloak.
-- **ALB 503.** No healthy targets. Check `kubectl -n keycloak get targetgroupbinding`,
+- **ALB 503.** No healthy targets. Check `kubectl -n keycloak-<env> get targetgroupbinding`,
   `kubectl -n kube-system logs deploy/aws-load-balancer-controller`, and target health
   in the target group.
 - **ALB 404 for a realm path.** The path is not on the allow-list (expected for
