@@ -144,7 +144,7 @@ expect("master: security-key browser flow", m["browserFlow"] == "admin browser w
 iss = json.load(urllib.request.urlopen(f"http://localhost:{port}/realms/master/.well-known/openid-configuration"))["issuer"]
 expect("master: issuer is the private admin path", iss == "http://localhost:8080/realms/master")
 groups = sorted(g["name"] for g in get("devmoto/groups"))
-expect("devmoto groups", groups == ["devmoto-admins", "devmoto-operators", "devmoto-viewers"])
+expect("devmoto groups", groups == ["devmoto-admins", "devmoto-cost-reviewers", "devmoto-finance-viewers", "devmoto-operators", "devmoto-viewers"])
 sys.exit(0 if ok else 1)
 EOF
 
