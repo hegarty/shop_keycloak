@@ -170,6 +170,10 @@ roles:
         description: Read the catalog and reserve SKUs
       - name: supplier_editor
         description: Read the catalog and record suppliers
+      - name: finance_viewer
+        description: Read the catalog with costs and margins, and read financial documents
+      - name: cost_reviewer
+        description: Finance viewer, plus upload financial documents and review extraction drafts
       - name: admin
         description: All DevMoto Portfolio permissions
 
@@ -181,6 +185,15 @@ groups:
   - name: devmoto-operators
     clientRoles:
       devmoto-app: [viewer, sku_reserver, supplier_editor]
+  # Cost intelligence (shop_product_portfolio ADR 0009, owner decision B5):
+  # costs, margins and financial documents only for these groups (and admins).
+  # Add these groups to a person alongside devmoto-viewers/-operators.
+  - name: devmoto-finance-viewers
+    clientRoles:
+      devmoto-app: [finance_viewer]
+  - name: devmoto-cost-reviewers
+    clientRoles:
+      devmoto-app: [cost_reviewer]
   - name: devmoto-admins
     clientRoles:
       devmoto-app: [admin]
