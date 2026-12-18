@@ -156,7 +156,7 @@ Use the admin console (private path, §4) as an admin in `devmoto-user-admins` o
 
 1. Realm `devmoto` → *Users* → *Add user*: username and email, *Email verified* on.
    No password.
-2. *Groups* → `devmoto-viewers`, `devmoto-operators` or `devmoto-admins`.
+2. *Groups* → `devmoto-viewers`, `devmoto-operators` or `devmoto-admins`; add `devmoto-finance-viewers` (costs and documents, read-only) or `devmoto-cost-reviewers` (also upload and review documents) for anyone who should see costs.
 3. *Credentials* → *Credential reset* → action **Passkey Register**
    (`webauthn-register-passwordless`), lifespan 24 h → *Send email*.
 
