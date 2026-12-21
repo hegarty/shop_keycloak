@@ -26,7 +26,7 @@ configuration change.
 ## Layout
 ```
 config/realms/{prod,staging}/  10-devmoto.yaml (the DevMoto realm), 90-master.yaml (administration)
-image/keycloak/Containerfile   optimized upstream Keycloak 26.8.2 (digest-pinned) + RDS CA + kc-launch
+image/keycloak/Containerfile   optimized upstream Keycloak 26.8.4 (digest-pinned) + RDS CA + kc-launch
 image/reconciler/Containerfile keycloak-config-cli 6.6.0-26.8.1 (digest-pinned) + config/realms + kc-launch
 cmd/kc-launch                  resolves KC_LAUNCH_SECRETS ("ENV=secret-id#field") and execs the real process
 cmd/fixture                    provisions the staging post-deploy fixture passkey
@@ -70,7 +70,7 @@ make fixture                                    # provision/rotate the staging f
 ## Pins
 | Component | Pin |
 |---|---|
-| Keycloak | `quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c2…ec43` (PostgreSQL 14–18 supported) |
+| Keycloak | `quay.io/keycloak/keycloak:26.8.4@sha256:787cf57b…7504` (PostgreSQL 14–18 supported) |
 | keycloak-config-cli | `adorsys/keycloak-config-cli:6.6.0-26.8.1@sha256:1fafe082…92f2` |
 | Go builder | `golang:1.26.10-bookworm@sha256:5de7c99e…a473` |
 | RDS CA bundle | `global-bundle.pem` sha256 `90a6f1a7…f21b` |
