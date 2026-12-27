@@ -241,6 +241,8 @@ roles:
         description: Read the catalog with costs and margins, and read financial documents
       - name: cost_reviewer
         description: Finance viewer, plus upload financial documents and review extraction drafts
+      - name: cost_approver
+        description: Cost reviewer, plus approve invoices into cost records and manage supplier relationships
       - name: admin
         description: All DevMoto Portfolio permissions
 
@@ -261,6 +263,10 @@ groups:
   - name: devmoto-cost-reviewers
     clientRoles:
       devmoto-app: [cost_reviewer]
+  # Approving invoices into costs (shop_product_portfolio ADR 0010, M3).
+  - name: devmoto-cost-approvers
+    clientRoles:
+      devmoto-app: [cost_approver]
   - name: devmoto-admins
     clientRoles:
       devmoto-app: [admin]
