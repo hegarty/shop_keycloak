@@ -119,12 +119,16 @@ func TestDevmotoRealm_AppClientExactURLsAndPKCE(t *testing.T) {
 			if c == nil {
 				t.Fatal("devmoto-app client missing")
 			}
+			// Exact URIs only: Product Portfolio at / and shop_advertising at /ads
+			// (shop_docs ADR-0022 amendment 1), both on the app host.
 			callback := "https://" + e.appHost + "/auth/callback"
-			if got := c.Strings("redirectUris"); !slices.Equal(got, []string{callback}) {
-				t.Errorf("redirectUris = %v, want exactly [%s]", got, callback)
+			callbacks := []string{callback, "https://" + e.appHost + "/ads/auth/callback"}
+			if got := c.Strings("redirectUris"); !slices.Equal(got, callbacks) {
+				t.Errorf("redirectUris = %v, want exactly %v", got, callbacks)
 			}
-			if got := c.Map("attributes").Str("post.logout.redirect.uris"); got != "https://"+e.appHost+"/auth/logged-out" {
-				t.Errorf("post.logout.redirect.uris = %q", got)
+			wantLogout := "https://" + e.appHost + "/auth/logged-out##https://" + e.appHost + "/ads/auth/logged-out"
+			if got := c.Map("attributes").Str("post.logout.redirect.uris"); got != wantLogout {
+				t.Errorf("post.logout.redirect.uris = %q, want %q", got, wantLogout)
 			}
 			if e.appHost == e.authHost || strings.HasPrefix(callback, "https://"+e.authHost) {
 				t.Error("issuer and app callback must be distinct hosts")

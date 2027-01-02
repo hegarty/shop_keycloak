@@ -137,10 +137,12 @@ clients:
     baseUrl: /
     redirectUris:
       - https://app.devmoto.us/auth/callback
+      # shop_advertising's /ads app on the same host (shop_docs ADR-0022 amendment 1, D1).
+      - https://app.devmoto.us/ads/auth/callback
     webOrigins: []
     attributes:
       pkce.code.challenge.method: S256
-      post.logout.redirect.uris: https://app.devmoto.us/auth/logged-out
+      post.logout.redirect.uris: https://app.devmoto.us/auth/logged-out##https://app.devmoto.us/ads/auth/logged-out
       backchannel.logout.session.required: "true"
       exclude.session.state.from.auth.response: "false"
     defaultClientScopes: [basic, profile, email, acr]
@@ -160,7 +162,8 @@ clients:
           userinfo.token.claim: "false"
           introspection.token.claim: "true"
 
-# Application roles (mirror shop_product_portfolio internal/auth.Roles).
+# Application roles (mirror shop_product_portfolio internal/auth.Roles, and
+# for ads_* shop_advertising internal/auth.Roles; each app ignores the other's).
 roles:
   client:
     devmoto-app:
@@ -178,6 +181,12 @@ roles:
         description: Cost reviewer, plus approve invoices into cost records and manage supplier relationships
       - name: admin
         description: All DevMoto Portfolio permissions
+      # shop_advertising /ads (ADR-0022 amendment 1, D1). Portfolio's admin does
+      # not include these: starting ad spend is granted on its own.
+      - name: ads_viewer
+        description: Read the advertising dashboard (products, P&L, performance, research)
+      - name: ads_approver
+        description: Ads viewer, plus launch, resume and pause Google Ads campaigns (spends money)
 
 # Assign people to groups, not to roles directly.
 groups:
@@ -203,3 +212,10 @@ groups:
   - name: devmoto-admins
     clientRoles:
       devmoto-app: [admin]
+  # Advertising (shop_advertising /ads). Approvers can start spend.
+  - name: devmoto-ads-viewers
+    clientRoles:
+      devmoto-app: [ads_viewer]
+  - name: devmoto-ads-approvers
+    clientRoles:
+      devmoto-app: [ads_viewer, ads_approver]
